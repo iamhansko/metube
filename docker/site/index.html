@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Videos</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="config.js" defer></script>
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <div class="page">
+      <header class="header">
+        <form class="search" role="search" onsubmit="return false">
+          <label class="visually-hidden" for="video-search">Search</label>
+          <input
+            id="video-search"
+            name="query"
+            type="search"
+            placeholder="Search"
+            autocomplete="off"
+          >
+        </form>
+        <p id="status" class="visually-hidden" role="status" aria-live="polite">
+          비디오를 불러오는 중입니다.
+        </p>
+      </header>
+
+      <main id="video-list" class="video-list" aria-busy="true"></main>
+    </div>
+
+    <template id="video-template">
+      <article class="video-item">
+        <h2 class="video-heading">
+          <button class="video-toggle" type="button" aria-expanded="false"></button>
+        </h2>
+        <div class="video-panel" hidden>
+          <video controls playsinline preload="metadata"></video>
+          <p class="file-meta"></p>
+        </div>
+      </article>
+    </template>
+  </body>
+</html>

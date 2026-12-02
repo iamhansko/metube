@@ -1,0 +1,363 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Private S3 origins served by CloudFront with a Python Lambda video listing API.
+
+Parameters:
+  LogRetentionDays:
+    Type: Number
+    Default: 7
+    MinValue: 1
+    Description: Number of days to retain Lambda logs.
+
+Resources:
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Project
+          Value: metube
+
+  VideoBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteMultipartUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+      Tags:
+        - Key: Project
+          Value: metube
+
+  S3OriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Description: Signed access to the private site and video S3 origins.
+        Name: !Sub '${AWS::StackName}-${AWS::Region}-s3-oac'
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  SiteCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Comment: Do not cache site files so UI and API configuration updates are immediate.
+        DefaultTTL: 0
+        MaxTTL: 0
+        MinTTL: 0
+        Name: !Sub '${AWS::StackName}-${AWS::Region}-site-no-cache'
+        ParametersInCacheKeyAndForwardedToOrigin:
+          CookiesConfig:
+            CookieBehavior: none
+          EnableAcceptEncodingBrotli: false
+          EnableAcceptEncodingGzip: false
+          HeadersConfig:
+            HeaderBehavior: none
+          QueryStringsConfig:
+            QueryStringBehavior: none
+
+  VideoCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Comment: Cache videos while varying by the ETag query parameter.
+        DefaultTTL: 3600
+        MaxTTL: 31536000
+        MinTTL: 0
+        Name: !Sub '${AWS::StackName}-${AWS::Region}-video-cache'
+        ParametersInCacheKeyAndForwardedToOrigin:
+          CookiesConfig:
+            CookieBehavior: none
+          EnableAcceptEncodingBrotli: false
+          EnableAcceptEncodingGzip: false
+          HeadersConfig:
+            HeaderBehavior: none
+          QueryStringsConfig:
+            QueryStringBehavior: whitelist
+            QueryStrings:
+              - v
+
+  CloudFrontDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: !Sub '${AWS::StackName} private S3 video site'
+        DefaultCacheBehavior:
+          AllowedMethods:
+            - GET
+            - HEAD
+          CachePolicyId: !Ref SiteCachePolicy
+          CachedMethods:
+            - GET
+            - HEAD
+          Compress: true
+          TargetOriginId: SiteOrigin
+          ViewerProtocolPolicy: redirect-to-https
+        DefaultRootObject: index.html
+        Enabled: true
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        Origins:
+          - DomainName: !GetAtt SiteBucket.RegionalDomainName
+            Id: SiteOrigin
+            OriginAccessControlId: !GetAtt S3OriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+          - DomainName: !GetAtt VideoBucket.RegionalDomainName
+            Id: VideoOrigin
+            OriginAccessControlId: !GetAtt S3OriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+        CacheBehaviors:
+          - AllowedMethods:
+              - GET
+              - HEAD
+            CachePolicyId: !Ref VideoCachePolicy
+            CachedMethods:
+              - GET
+              - HEAD
+            Compress: false
+            PathPattern: videos/*
+            TargetOriginId: VideoOrigin
+            ViewerProtocolPolicy: redirect-to-https
+        PriceClass: PriceClass_200
+        Restrictions:
+          GeoRestriction:
+            RestrictionType: none
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+      Tags:
+        - Key: Project
+          Value: metube
+
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontReadSiteAssets
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub '${SiteBucket.Arn}/*'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistribution}'
+
+  VideoBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref VideoBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontReadVideos
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub '${VideoBucket.Arn}/videos/*'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistribution}'
+
+  VideoListFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Lists current MP4 objects in the private video bucket.
+      Runtime: python3.13
+      Handler: index.lambda_handler
+      MemorySize: 128
+      Timeout: 10
+      InlineCode: |
+        import json
+        import logging
+        import os
+        from datetime import datetime, timezone
+        from urllib.parse import quote
+
+        import boto3
+
+        LOGGER = logging.getLogger()
+        LOGGER.setLevel(logging.INFO)
+
+        S3 = boto3.client("s3")
+        BUCKET = os.environ["VIDEO_BUCKET"]
+        PREFIX = os.environ.get("VIDEO_PREFIX", "videos/")
+        PUBLIC_BASE_URL = os.environ["PUBLIC_BASE_URL"].rstrip("/")
+
+
+        def response(status_code, body):
+            return {
+                "statusCode": status_code,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Cache-Control": "no-store, max-age=0",
+                },
+                "body": json.dumps(body, ensure_ascii=False, separators=(",", ":")),
+            }
+
+
+        def lambda_handler(event, context):
+            method = (
+                (event or {})
+                .get("requestContext", {})
+                .get("http", {})
+                .get("method", "GET")
+            )
+            if method != "GET":
+                return response(405, {"message": "Method not allowed"})
+
+            try:
+                videos = []
+                paginator = S3.get_paginator("list_objects_v2")
+                pages = paginator.paginate(Bucket=BUCKET, Prefix=PREFIX)
+
+                for page in pages:
+                    for item in page.get("Contents", []):
+                        key = item["Key"]
+                        if key == PREFIX or not key.lower().endswith(".mp4"):
+                            continue
+
+                        etag = item.get("ETag", "").strip('"')
+                        cache_version = quote(
+                            etag or item["LastModified"].isoformat(), safe=""
+                        )
+                        encoded_key = quote(key, safe="/-_.~")
+                        relative_name = key[len(PREFIX):] if key.startswith(PREFIX) else key
+
+                        videos.append(
+                            {
+                                "key": key,
+                                "name": relative_name,
+                                "size": item["Size"],
+                                "lastModified": item["LastModified"].isoformat(),
+                                "etag": etag,
+                                "url": (
+                                    f"{PUBLIC_BASE_URL}/{encoded_key}"
+                                    f"?v={cache_version}"
+                                ),
+                            }
+                        )
+
+                videos.sort(key=lambda video: video["name"].casefold())
+                return response(
+                    200,
+                    {
+                        "videos": videos,
+                        "count": len(videos),
+                        "generatedAt": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
+            except Exception:
+                LOGGER.exception("Unable to list video objects")
+                return response(500, {"message": "Unable to list videos"})
+      Environment:
+        Variables:
+          VIDEO_BUCKET: !Ref VideoBucket
+          VIDEO_PREFIX: videos/
+          PUBLIC_BASE_URL: !Sub 'https://${CloudFrontDistribution.DomainName}'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: ListVideoPrefix
+              Effect: Allow
+              Action: s3:ListBucket
+              Resource: !GetAtt VideoBucket.Arn
+              Condition:
+                StringLike:
+                  s3:prefix:
+                    - videos/
+                    - videos/*
+      Tags:
+        Project: metube
+
+  VideoListFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${VideoListFunction}'
+      RetentionInDays: !Ref LogRetentionDays
+
+  VideoListFunctionUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      AuthType: NONE
+      TargetFunctionArn: !GetAtt VideoListFunction.Arn
+      Cors:
+        AllowHeaders:
+          - content-type
+        AllowMethods:
+          - GET
+        AllowOrigins:
+          - !Sub 'https://${CloudFrontDistribution.DomainName}'
+        MaxAge: 300
+
+  PublicFunctionUrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunctionUrl
+      FunctionName: !Ref VideoListFunction
+      FunctionUrlAuthType: NONE
+      Principal: '*'
+
+  PublicFunctionInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref VideoListFunction
+      InvokedViaFunctionUrl: true
+      Principal: '*'
+
+Outputs:
+  WebsiteUrl:
+    Description: Public HTTPS CloudFront website URL.
+    Value: !Sub 'https://${CloudFrontDistribution.DomainName}'
+  CloudFrontDistributionId:
+    Description: CloudFront distribution ID.
+    Value: !Ref CloudFrontDistribution
+  SiteBucketName:
+    Description: Private bucket containing the static website files.
+    Value: !Ref SiteBucket
+  VideoBucketName:
+    Description: Private bucket containing MP4 files under videos/.
+    Value: !Ref VideoBucket
+  VideoListApiUrl:
+    Description: Lambda function URL used by the website.
+    Value: !GetAtt VideoListFunctionUrl.FunctionUrl
+  VideoListFunctionName:
+    Description: Lambda function name.
+    Value: !Ref VideoListFunction

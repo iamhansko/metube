@@ -1,0 +1,12 @@
+.env
+.env.example
+.gitignore
+.build/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+*.log
+README.md
+docker-compose.yaml

@@ -1,0 +1,8 @@
+.aws/
+.build/
+videos/*.mp4
+videos/**/*.mp4
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db

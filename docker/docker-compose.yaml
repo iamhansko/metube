@@ -1,0 +1,91 @@
+name: metube
+
+x-app-image: &app-image
+  image: metube:latest
+
+x-storage-environment: &storage-environment
+  S3_ENDPOINT_URL: http://rustfs:9000
+  S3_REGION: us-east-1
+  RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?Set RUSTFS_ACCESS_KEY in docker/.env}
+  RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?Set RUSTFS_SECRET_KEY in docker/.env}
+  RUSTFS_BUCKET: ${RUSTFS_BUCKET:-metube}
+  VIDEO_PREFIX: videos/
+  AWS_EC2_METADATA_DISABLED: "true"
+
+services:
+  rustfs:
+    image: rustfs/rustfs:latest
+    command:
+      - /data
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?Set RUSTFS_ACCESS_KEY in docker/.env}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?Set RUSTFS_SECRET_KEY in docker/.env}
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_OBS_LOGGER_LEVEL: error
+    volumes:
+      - rustfs-data:/data
+    ports:
+      - 127.0.0.1:${RUSTFS_API_PORT:-9000}:9000
+      - 127.0.0.1:${RUSTFS_CONSOLE_PORT:-9001}:9001
+    healthcheck:
+      test:
+        - CMD
+        - sh
+        - -ec
+        - curl -fsS http://127.0.0.1:9000/health >/dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  rustfs-init:
+    <<: *app-image
+    pull_policy: never
+    command:
+      - python
+      - seed.py
+    environment:
+      <<: *storage-environment
+      SEED_DIRECTORY: /seed-videos
+    volumes:
+      - ../videos:/seed-videos:ro
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    restart: "no"
+    healthcheck:
+      disable: true
+    security_opt:
+      - no-new-privileges:true
+
+  website:
+    <<: *app-image
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      <<: *storage-environment
+      LOG_LEVEL: INFO
+    depends_on:
+      rustfs:
+        condition: service_healthy
+      rustfs-init:
+        condition: service_completed_successfully
+    ports:
+      - 127.0.0.1:${WEBSITE_PORT:-8080}:8080
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    init: true
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  rustfs-data:
+    name: metube-rustfs-data
