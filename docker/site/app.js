@@ -34,7 +34,7 @@
 
   const formatUploadTime = (value) => {
     const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return "날짜 정보 없음";
+    if (Number.isNaN(date.getTime())) return "upload date not found";
 
     const parts = Object.fromEntries(
       uploadTimeFormatter
@@ -64,7 +64,7 @@
   const renderVideos = (videos, hasQuery = false) => {
     if (videos.length === 0) {
       showMessage(
-        hasQuery ? "검색 결과가 없습니다." : "현재 등록된 MP4 파일이 없습니다.",
+        hasQuery ? "No matching results found" : "No videos found",
         "empty",
       );
       return;
@@ -84,7 +84,7 @@
       toggle.textContent = item.title;
       toggle.setAttribute("aria-controls", panelId);
       video.dataset.src = item.url;
-      video.setAttribute("aria-label", `${item.title} 재생`);
+      video.setAttribute("aria-label", `${item.title} Play`);
       meta.textContent = `${formatBytes(item.size)} · ${formatUploadTime(item.lastModified)}`;
 
       toggle.addEventListener("click", () => {
@@ -156,8 +156,8 @@
   loadVideos()
     .catch((error) => {
       console.error(error);
-      statusElement.textContent = "목록을 불러오지 못했습니다.";
-      showMessage("페이지를 새로 고쳐 다시 시도해 주세요.", "error");
+      statusElement.textContent = "Failed to load the video list";
+      showMessage("Refresh the page", "error");
     })
     .finally(() => {
       listElement.setAttribute("aria-busy", "false");
